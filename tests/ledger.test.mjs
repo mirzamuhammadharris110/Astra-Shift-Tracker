@@ -1,0 +1,50 @@
+import * as api from '../shared/ledger.mjs';
+
+function runTests(api) {
+ const {normalizeEvent,replay,appendEvent,livePreview,partitionOutbox}=api;
+ const cases=[];
+ const eq=(a,b)=>{if(JSON.stringify(a)!==JSON.stringify(b)) throw new Error("Expected "+JSON.stringify(b)+" got "+JSON.stringify(a));};
+ const throws=(f,msg)=>{let observed="";try{f()}catch(e){observed=e.message}eq(observed,msg)};
+ const add=(name,f)=>{f();cases.push(name)};
+ const t=1700000000000, m=60000;
+ const ev=(id,kind,at,shiftId="s1")=>({id,shiftId,kind,at});
+ const start=ev("e1","SHIFT_STARTED",t), bs=ev("e2","BREAK_STARTED",t+120*m),be=ev("e3","BREAK_ENDED",t+150*m),end=ev("e4","SHIFT_ENDED",t+480*m);
+ const full=[start,bs,be,end];
+ const receipt=(e,status="ACCEPTED")=>({eventId:e.id,receiptId:"r_"+e.id,status,event:e});
+ add("empty ledger",()=>eq(replay([]).status,"OFF_SHIFT"));
+ add("start",()=>eq(appendEvent([],start).state.status,"WORKING"));
+ add("break",()=>eq(replay([start,bs]).status,"ON_BREAK"));
+ add("completed shift",()=>eq(replay(full).completed[0],{shiftId:"s1",startedAt:t,endedAt:t+480*m,grossMs:480*m,breakMs:30*m,netMs:450*m}));
+ add("live work timer",()=>eq(livePreview([start],t+60*m).netMs,60*m));
+ add("live break timer",()=>eq(livePreview([start,bs],t+140*m).netMs,120*m));
+ add("multiple breaks",()=>{const list=[start,bs,be,ev("e5","BREAK_STARTED",t+200*m),ev("e6","BREAK_ENDED",t+210*m),end];eq(replay(list).completed[0].breakMs,40*m)});
+ add("retry is idempotent",()=>eq(appendEvent(full,bs).duplicate,true));
+ add("conflicting event id",()=>throws(()=>appendEvent(full,{...bs,at:bs.at+1}),"EVENT_ID_CONFLICT"));
+ add("duplicate persisted event",()=>throws(()=>replay([start,start]),"DUPLICATE_EVENT"));
+ add("reject double start",()=>throws(()=>replay([start,ev("e5","SHIFT_STARTED",t+1,"s2")]),"SHIFT_ALREADY_OPEN"));
+ add("reject unmatched break",()=>throws(()=>replay([start,be]),"BREAK_NOT_OPEN"));
+ add("reject double break",()=>throws(()=>replay([start,bs,ev("e5","BREAK_STARTED",t+130*m)]),"BREAK_ALREADY_OPEN"));
+ add("reject clock-out on open break",()=>throws(()=>replay([start,bs,end]),"BREAK_STILL_OPEN"));
+ add("reject other shift",()=>throws(()=>replay([start,{...bs,shiftId:"s2"}]),"SHIFT_NOT_OPEN"));
+ add("reject time regression",()=>throws(()=>replay([start,{...bs,at:t-1}]),"TIME_REGRESSION"));
+ add("reject invalid event fields",()=>throws(()=>normalizeEvent({...start,employeeName:"synthetic"}),"INVALID_EVENT_FIELDS"));
+ add("reject invalid timestamp",()=>throws(()=>normalizeEvent({...start,at:1.5}),"INVALID_TIME"));
+ add("reject reusing closed shift ID",()=>throws(()=>replay([...full,ev("e5","SHIFT_STARTED",t+500*m)]),"SHIFT_ID_REUSED"));
+ add("multiple shifts",()=>eq(replay([...full,ev("e5","SHIFT_STARTED",t+1440*m,"s2"),ev("e6","SHIFT_ENDED",t+1500*m,"s2")]).completed.length,2));
+ add("overnight elapsed time",()=>{const at=Date.UTC(2026,0,1,22);eq(replay([ev("a","SHIFT_STARTED",at),ev("b","SHIFT_ENDED",at+8*60*m)]).completed[0].netMs,480*m)});
+ add("replay after serialization",()=>eq(replay(JSON.parse(JSON.stringify(full))),replay(full)));
+ add("no mutation of input",()=>{const frozen=Object.freeze([Object.freeze(start)]);appendEvent(frozen,bs);eq(frozen.length,1)});
+ add("provisional preview",()=>eq(livePreview([start],t).provisional,true));
+ add("reject invalid preview time",()=>throws(()=>livePreview(full,t),"INVALID_PREVIEW_TIME"));
+ add("partial acknowledgement",()=>{const result=partitionOutbox(full,[receipt(start),receipt(bs,"REVIEW_REQUIRED")]);eq(result.acknowledged,[start]);eq(result.pending,[bs,be,end])});
+ add("rejection remains pending",()=>eq(partitionOutbox(full,[receipt(start,"REJECTED")]).pending,full));
+ add("unknown receipt rejected",()=>throws(()=>partitionOutbox(full,[receipt(ev("e9","SHIFT_STARTED",t))]),"UNEXPECTED_RECEIPT"));
+ add("duplicate receipt rejected",()=>throws(()=>partitionOutbox(full,[receipt(start),receipt(start)]),"UNEXPECTED_RECEIPT"));
+ add("receipt payload mismatch rejected",()=>throws(()=>partitionOutbox(full,[receipt({...start,at:t+1})]),"RECEIPT_EVENT_MISMATCH"));
+ add("complete acknowledgements",()=>eq(partitionOutbox(full,full.map(e=>receipt(e))).pending,[]));
+ return cases;
+}
+
+const passed=runTests(api);
+for (const name of passed) console.log('PASS '+name);
+console.log(`${passed.length} checks passed`);
