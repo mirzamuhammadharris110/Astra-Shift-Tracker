@@ -1,0 +1,23 @@
+[package]
+name = "shift-auth-candidate"
+version = "0.3.0"
+edition = "2021"
+publish = false
+
+[features]
+default = []
+os-vault = ["dep:keyring"]
+
+[dependencies]
+ed25519-dalek = "=2.2.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+zeroize = "1"
+getrandom = "0.2"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "=3.6.3", optional = true, features = ["windows-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "=3.6.3", optional = true, features = ["sync-secret-service", "crypto-rust"] }
