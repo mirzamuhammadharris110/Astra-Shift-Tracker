@@ -1,0 +1,8 @@
+{
+  "identifier": "demo-main",
+  "description": "Local demo window, no plugin permissions",
+  "windows": [
+    "main"
+  ],
+  "permissions": []
+}

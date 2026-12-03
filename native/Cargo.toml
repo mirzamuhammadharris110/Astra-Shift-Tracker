@@ -1,0 +1,13 @@
+[package]
+name = "shift-store"
+version = "0.2.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+rusqlite = { version = "0.32.1", features = ["bundled-sqlcipher-vendored-openssl"] }
+serde = { version = "1", features = ["derive"] }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,0 +1,39 @@
+name: Native demo checks
+on:
+  push:
+    branches: ['development/astp-02-native']
+  pull_request:
+    paths: ['native/**', 'desktop/**', '.github/workflows/native.yml']
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Linux desktop prerequisites
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev build-essential pkg-config
+      - run: cargo test --manifest-path native/Cargo.toml
+      - run: python desktop/generate-icons.py
+      - run: cargo build --manifest-path desktop/src-tauri/Cargo.toml --release
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: windows-synthetic-demo-unsigned
+          path: desktop/src-tauri/target/release/astra-shift-demo.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: linux-synthetic-demo-unsigned
+          path: desktop/src-tauri/target/release/astra-shift-demo
+          if-no-files-found: error
