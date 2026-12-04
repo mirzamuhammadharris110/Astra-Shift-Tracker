@@ -112,7 +112,7 @@ impl Store {
                     disposition TEXT NOT NULL DEFAULT 'PENDING' CHECK(disposition='PENDING')
                 ); PRAGMA user_version=1;")?;
             }
-            1 | 2 | 3 | 4 => {},
+            1 | 2 | 3 | 4 | 5 => {},
             _ => return invalid("UNKNOWN_SCHEMA_VERSION"),
         }
         if version < 2 {
@@ -147,6 +147,20 @@ impl Store {
               recorded_at INTEGER NOT NULL, PRIMARY KEY(kind,id,version)
             ); CREATE INDEX idx_workspace_latest ON workspace_revisions(kind,id,version DESC);
             PRAGMA user_version=4;")?;
+        }
+        if version < 5 {
+            tx.execute_batch("CREATE TABLE sync_cursors (
+              scope_digest TEXT PRIMARY KEY,employment_id TEXT NOT NULL,cursor INTEGER NOT NULL CHECK(cursor>=0),
+              employment_version INTEGER NOT NULL CHECK(employment_version>=1),
+              generation INTEGER NOT NULL CHECK(generation>=0),attendance_state TEXT NOT NULL
+            ); CREATE TABLE sync_changes (
+              scope_digest TEXT NOT NULL REFERENCES sync_cursors(scope_digest) ON DELETE RESTRICT,
+              sequence INTEGER NOT NULL CHECK(sequence>=1),claim_id TEXT NOT NULL,
+              kind TEXT NOT NULL CHECK(kind IN ('CLAIM_STAGED','CLAIM_REVIEWED','CLAIM_PROMOTED')),
+              receipt_id TEXT NOT NULL,claim_digest TEXT NOT NULL,payload TEXT NOT NULL,
+              PRIMARY KEY(scope_digest,sequence),UNIQUE(scope_digest,claim_id,kind)
+            ); CREATE INDEX idx_sync_changes_claim ON sync_changes(scope_digest,claim_id,sequence);
+            PRAGMA user_version=5;")?;
         }
         tx.commit()?;
         let store = Self { conn };
@@ -312,7 +326,7 @@ mod tests {
     }
     #[test] fn draft_migration_preserves_v1_data() {
         let d=tempfile::tempdir().unwrap();let p=d.path().join("demo.db");
-        {let mut s=Store::open(&p,KEY).unwrap();s.append(event("a","SHIFT_STARTED",1000)).unwrap();s.append(event("b","SHIFT_ENDED",5000)).unwrap();s.conn.execute_batch("DROP TABLE workspace_revisions; DROP TABLE sync_receipts; DROP TABLE sync_requests; DROP TABLE sync_drafts; PRAGMA user_version=1;").unwrap();}
+        {let mut s=Store::open(&p,KEY).unwrap();s.append(event("a","SHIFT_STARTED",1000)).unwrap();s.append(event("b","SHIFT_ENDED",5000)).unwrap();s.conn.execute_batch("DROP TABLE sync_changes; DROP TABLE sync_cursors; DROP TABLE workspace_revisions; DROP TABLE sync_receipts; DROP TABLE sync_requests; DROP TABLE sync_drafts; PRAGMA user_version=1;").unwrap();}
         let mut s=Store::open(&p,KEY).unwrap();assert_eq!(s.snapshot().unwrap().pending_count,2);assert_eq!(s.prepare_drafts().unwrap().created,1);
     }
     #[test] fn drafts_bounded_and_zero_duration_retained() {

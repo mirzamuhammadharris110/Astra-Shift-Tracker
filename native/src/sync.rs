@@ -6,6 +6,8 @@ use serde::{Deserialize,Serialize};
 use ed25519_dalek::VerifyingKey;
 use shift_auth_candidate::receipt::{sha256_hex,verify_staging_receipt,ExpectedReceipt};
 
+pub mod delta;
+
 const JS_SAFE:i64=9_007_199_254_740_991;
 const MAX_DURATION:i64=36*3_600_000;
 fn uuid(s:&str)->bool { s.len()==36 && s.bytes().enumerate().all(|(i,b)|if [8,13,18,23].contains(&i){b==b'-'}else{b.is_ascii_digit()||(b'a'..=b'f').contains(&b)}) }
@@ -174,7 +176,7 @@ mod tests{
     }
     #[test]fn v2_migration_preserves_drafts(){
         let d=tempfile::tempdir().unwrap();let p=d.path().join("demo.db");let id;
-        {let mut s=Store::open(&p,KEY).unwrap();id=setup(&mut s);s.conn.execute_batch("DROP TABLE workspace_revisions; DROP TABLE sync_receipts; DROP TABLE sync_requests; PRAGMA user_version=2;").unwrap();}
+        {let mut s=Store::open(&p,KEY).unwrap();id=setup(&mut s);s.conn.execute_batch("DROP TABLE sync_changes; DROP TABLE sync_cursors; DROP TABLE workspace_revisions; DROP TABLE sync_receipts; DROP TABLE sync_requests; PRAGMA user_version=2;").unwrap();}
         let mut s=Store::open(&p,KEY).unwrap();assert_eq!(s.snapshot().unwrap().pending_count,2);assert_eq!(s.freeze_request(&id,&context()).unwrap().claim_id,id);
     }
     #[test]fn frozen_payload_corruption_detected(){

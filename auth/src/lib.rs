@@ -7,6 +7,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
 
 pub mod receipt;
+pub mod release;
 
 #[cfg(all(feature = "os-vault", any(target_os = "windows", target_os = "linux")))]
 pub mod vault;
