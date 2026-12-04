@@ -4,6 +4,10 @@ version = "0.2.0"
 edition = "2021"
 publish = false
 
+[features]
+default = []
+restricted-context = []
+
 [dependencies]
 rusqlite = { version = "0.32.1", features = ["bundled-sqlcipher-vendored-openssl"] }
 serde = { version = "1", features = ["derive"] }

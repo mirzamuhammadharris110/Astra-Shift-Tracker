@@ -112,7 +112,7 @@ impl Store {
                     disposition TEXT NOT NULL DEFAULT 'PENDING' CHECK(disposition='PENDING')
                 ); PRAGMA user_version=1;")?;
             }
-            1 | 2 | 3 | 4 | 5 => {},
+            1 | 2 | 3 | 4 | 5 | 6 => {},
             _ => return invalid("UNKNOWN_SCHEMA_VERSION"),
         }
         if version < 2 {
@@ -161,6 +161,13 @@ impl Store {
               PRIMARY KEY(scope_digest,sequence),UNIQUE(scope_digest,claim_id,kind)
             ); CREATE INDEX idx_sync_changes_claim ON sync_changes(scope_digest,claim_id,sequence);
             PRAGMA user_version=5;")?;
+        }
+        if version < 6 {
+            tx.execute_batch("CREATE TABLE shift_capture_contexts (
+              shift_id TEXT PRIMARY KEY,scope_digest TEXT NOT NULL CHECK(length(scope_digest)=64),
+              context_json TEXT NOT NULL CHECK(length(context_json)<=4096)
+            ); CREATE INDEX idx_capture_scope ON shift_capture_contexts(scope_digest,shift_id);
+            PRAGMA user_version=6;")?;
         }
         tx.commit()?;
         let store = Self { conn };
@@ -326,7 +333,7 @@ mod tests {
     }
     #[test] fn draft_migration_preserves_v1_data() {
         let d=tempfile::tempdir().unwrap();let p=d.path().join("demo.db");
-        {let mut s=Store::open(&p,KEY).unwrap();s.append(event("a","SHIFT_STARTED",1000)).unwrap();s.append(event("b","SHIFT_ENDED",5000)).unwrap();s.conn.execute_batch("DROP TABLE sync_changes; DROP TABLE sync_cursors; DROP TABLE workspace_revisions; DROP TABLE sync_receipts; DROP TABLE sync_requests; DROP TABLE sync_drafts; PRAGMA user_version=1;").unwrap();}
+        {let mut s=Store::open(&p,KEY).unwrap();s.append(event("a","SHIFT_STARTED",1000)).unwrap();s.append(event("b","SHIFT_ENDED",5000)).unwrap();s.conn.execute_batch("DROP TABLE shift_capture_contexts; DROP TABLE sync_changes; DROP TABLE sync_cursors; DROP TABLE workspace_revisions; DROP TABLE sync_receipts; DROP TABLE sync_requests; DROP TABLE sync_drafts; PRAGMA user_version=1;").unwrap();}
         let mut s=Store::open(&p,KEY).unwrap();assert_eq!(s.snapshot().unwrap().pending_count,2);assert_eq!(s.prepare_drafts().unwrap().created,1);
     }
     #[test] fn drafts_bounded_and_zero_duration_retained() {

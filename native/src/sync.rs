@@ -7,13 +7,21 @@ use ed25519_dalek::VerifyingKey;
 use shift_auth_candidate::receipt::{sha256_hex,verify_staging_receipt,ExpectedReceipt};
 
 pub mod delta;
+#[cfg(feature="restricted-context")]
+pub mod capture;
 
 const JS_SAFE:i64=9_007_199_254_740_991;
 const MAX_DURATION:i64=36*3_600_000;
 fn uuid(s:&str)->bool { s.len()==36 && s.bytes().enumerate().all(|(i,b)|if [8,13,18,23].contains(&i){b==b'-'}else{b.is_ascii_digit()||(b'a'..=b'f').contains(&b)}) }
 fn digest(s:&str)->bool { s.len()==64&&s.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)) }
+#[cfg(not(feature="restricted-context"))]
+fn scope_id(s:&str)->bool{demo(s)}
+#[cfg(feature="restricted-context")]
+fn scope_id(s:&str)->bool{!s.is_empty()&&s.len()<=160&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b"_.:-".contains(&b))}
+#[cfg(not(feature="restricted-context"))]
 fn demo(s:&str)->bool { s.starts_with("demo-")&&s.len()>5&&s.len()<=64&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_') }
-#[derive(Debug,Clone)]
+#[derive(Debug,Clone,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SyntheticContext {
     pub organization:String,pub workspace:String,pub subject:String,
     pub employment_id:String,pub device_id:String,pub employment_version:i64,
@@ -21,7 +29,7 @@ pub struct SyntheticContext {
 }
 impl SyntheticContext {
     fn validate(&self)->R<()> {
-        if ![&self.organization,&self.workspace,&self.subject].iter().all(|s|demo(s))||
+        if ![&self.organization,&self.workspace,&self.subject].iter().all(|s|scope_id(s))||
             !uuid(&self.employment_id)||!uuid(&self.device_id)||
             !(1..=JS_SAFE).contains(&self.employment_version)||!(0..=JS_SAFE).contains(&self.base_generation)||
             self.timezone.is_empty()||self.timezone.len()>80||
@@ -176,12 +184,13 @@ mod tests{
     }
     #[test]fn v2_migration_preserves_drafts(){
         let d=tempfile::tempdir().unwrap();let p=d.path().join("demo.db");let id;
-        {let mut s=Store::open(&p,KEY).unwrap();id=setup(&mut s);s.conn.execute_batch("DROP TABLE sync_changes; DROP TABLE sync_cursors; DROP TABLE workspace_revisions; DROP TABLE sync_receipts; DROP TABLE sync_requests; PRAGMA user_version=2;").unwrap();}
+        {let mut s=Store::open(&p,KEY).unwrap();id=setup(&mut s);s.conn.execute_batch("DROP TABLE shift_capture_contexts; DROP TABLE sync_changes; DROP TABLE sync_cursors; DROP TABLE workspace_revisions; DROP TABLE sync_receipts; DROP TABLE sync_requests; PRAGMA user_version=2;").unwrap();}
         let mut s=Store::open(&p,KEY).unwrap();assert_eq!(s.snapshot().unwrap().pending_count,2);assert_eq!(s.freeze_request(&id,&context()).unwrap().claim_id,id);
     }
     #[test]fn frozen_payload_corruption_detected(){
         let d=tempfile::tempdir().unwrap();let mut s=Store::open(&d.path().join("demo.db"),KEY).unwrap();let id=setup(&mut s);s.freeze_request(&id,&context()).unwrap();s.conn.execute("UPDATE sync_requests SET payload='{}'",[]).unwrap();assert!(matches!(s.pending_frozen_request(&id,&context()),Err(StoreError::Invalid("FROZEN_REQUEST_INTEGRITY"))));
     }
+    #[cfg(not(feature="restricted-context"))]
     #[test]fn non_synthetic_context_denied(){
         let d=tempfile::tempdir().unwrap();let mut s=Store::open(&d.path().join("demo.db"),KEY).unwrap();let id=setup(&mut s);let mut c=context();c.subject="real-subject".into();assert!(matches!(s.freeze_request(&id,&c),Err(StoreError::Invalid("INVALID_SYNTHETIC_CONTEXT"))));
     }
