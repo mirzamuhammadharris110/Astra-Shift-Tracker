@@ -1,6 +1,6 @@
 {
   "productName": "Astra Shift Demo",
-  "version": "0.2.0",
+  "version": "0.5.0",
   "identifier": "com.astrashift.syntheticdemo",
   "build": {
     "frontendDist": "../ui"
@@ -10,9 +10,9 @@
     "windows": [
       {
         "label": "main",
-        "title": "Astra Shift | Synthetic Demo",
-        "width": 1100,
-        "height": 760,
+        "title": "Astra Shift | Local Engineering Workspace",
+        "width": 1240,
+        "height": 820,
         "minWidth": 720,
         "minHeight": 580
       }
@@ -22,7 +22,7 @@
     }
   },
   "bundle": {
-    "active": false,
+    "active": true,
     "icon": [
       "icons/icon.png",
       "icons/icon.ico"

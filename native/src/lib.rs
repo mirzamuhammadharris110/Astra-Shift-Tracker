@@ -4,6 +4,7 @@ use serde::Serialize;
 use std::{path::Path, time::Duration};
 use uuid::Uuid;
 pub mod sync;
+pub mod workspace;
 
 const LIMIT: usize = 50_000;
 const MAX_TIME: i64 = 8_640_000_000_000_000;
@@ -111,7 +112,7 @@ impl Store {
                     disposition TEXT NOT NULL DEFAULT 'PENDING' CHECK(disposition='PENDING')
                 ); PRAGMA user_version=1;")?;
             }
-            1 | 2 | 3 => {},
+            1 | 2 | 3 | 4 => {},
             _ => return invalid("UNKNOWN_SCHEMA_VERSION"),
         }
         if version < 2 {
@@ -136,6 +137,16 @@ impl Store {
                 payload TEXT NOT NULL CHECK(length(payload)<=8192),
                 signature TEXT NOT NULL CHECK(length(signature)=128)
             ); PRAGMA user_version=3;")?;
+        }
+        if version < 4 {
+            tx.execute_batch("CREATE TABLE workspace_revisions (
+              kind TEXT NOT NULL, id TEXT NOT NULL, version INTEGER NOT NULL CHECK(version>=1),
+              title TEXT NOT NULL CHECK(length(title) BETWEEN 1 AND 160),
+              body TEXT NOT NULL CHECK(length(body)<=2000), effective_on TEXT NOT NULL,
+              status TEXT NOT NULL, actor TEXT NOT NULL CHECK(actor IN ('DEMO_MANAGER','DEMO_EMPLOYEE')),
+              recorded_at INTEGER NOT NULL, PRIMARY KEY(kind,id,version)
+            ); CREATE INDEX idx_workspace_latest ON workspace_revisions(kind,id,version DESC);
+            PRAGMA user_version=4;")?;
         }
         tx.commit()?;
         let store = Self { conn };
@@ -301,7 +312,7 @@ mod tests {
     }
     #[test] fn draft_migration_preserves_v1_data() {
         let d=tempfile::tempdir().unwrap();let p=d.path().join("demo.db");
-        {let mut s=Store::open(&p,KEY).unwrap();s.append(event("a","SHIFT_STARTED",1000)).unwrap();s.append(event("b","SHIFT_ENDED",5000)).unwrap();s.conn.execute_batch("DROP TABLE sync_receipts; DROP TABLE sync_requests; DROP TABLE sync_drafts; PRAGMA user_version=1;").unwrap();}
+        {let mut s=Store::open(&p,KEY).unwrap();s.append(event("a","SHIFT_STARTED",1000)).unwrap();s.append(event("b","SHIFT_ENDED",5000)).unwrap();s.conn.execute_batch("DROP TABLE workspace_revisions; DROP TABLE sync_receipts; DROP TABLE sync_requests; DROP TABLE sync_drafts; PRAGMA user_version=1;").unwrap();}
         let mut s=Store::open(&p,KEY).unwrap();assert_eq!(s.snapshot().unwrap().pending_count,2);assert_eq!(s.prepare_drafts().unwrap().created,1);
     }
     #[test] fn drafts_bounded_and_zero_duration_retained() {

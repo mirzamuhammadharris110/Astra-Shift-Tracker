@@ -1,9 +1,4 @@
 # Astra Shift Tracker
+Engineering release candidate v0.5.0 on development/astp-04-sync. Native encrypted local synthetic workspace, attendance and history, assignments, HR notices, schedules, career revisions, reports, engagement, document references, reconciliation diagnostics and a local management laboratory. The application has no live service connections and is not suitable for employee or payroll use.
 
-## ASTP-01 foundation
-
-This branch contains a dependency-free JavaScript attendance reference engine and deterministic tests using synthetic data. It is a development prototype, not an installed desktop application, authentication system, or official attendance/payroll authority.
-
-Run `npm test` with Node.js 22 or newer. See `docs/foundation.md` for boundaries.
-
-No real employee data, credentials, private integration details, or service configuration belong in this public repository.
+See docs/pilot-workspace.md and the prior architecture documents. Run npm test and cargo test --manifest-path native/Cargo.toml. Use the native build workflow for Windows/Linux and the installer workflow for unsigned engineering bundles. Never add secrets, real employee records or private integration configuration to this public repository.

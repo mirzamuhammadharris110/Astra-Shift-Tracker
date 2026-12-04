@@ -45,8 +45,34 @@ fn prepare_demo(demo: State<'_, Demo>) -> Result<DraftReport,String> {
     let store=slot.as_mut().ok_or("DEMO_LOCKED")?;
     store.prepare_drafts().map_err(safe_error)
 }
+#[tauri::command]
+fn workspace_demo(demo:State<'_,Demo>)->Result<Vec<shift_store::workspace::Record>,String>{
+    let slot=demo.0.lock().map_err(|_|"STATE_UNAVAILABLE")?;
+    slot.as_ref().ok_or("DEMO_LOCKED")?.workspace_latest().map_err(safe_error)
+}
+#[tauri::command]
+fn profile_history_demo(demo:State<'_,Demo>)->Result<Vec<shift_store::workspace::Record>,String>{
+    let slot=demo.0.lock().map_err(|_|"STATE_UNAVAILABLE")?;
+    slot.as_ref().ok_or("DEMO_LOCKED")?.workspace_profile_history().map_err(safe_error)
+}
+#[tauri::command]
+fn write_workspace_demo(demo:State<'_,Demo>,change:shift_store::workspace::Write)->Result<shift_store::workspace::Record,String>{
+    let mut slot=demo.0.lock().map_err(|_|"STATE_UNAVAILABLE")?;
+    let now=SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_|"CLOCK_UNAVAILABLE")?.as_millis();
+    slot.as_mut().ok_or("DEMO_LOCKED")?.write_workspace(change,i64::try_from(now).map_err(|_|"CLOCK_UNAVAILABLE")?).map_err(safe_error)
+}
+#[tauri::command]
+fn history_demo(demo:State<'_,Demo>,from:i64,to:i64,offset:usize)->Result<shift_store::workspace::History,String>{
+    let slot=demo.0.lock().map_err(|_|"STATE_UNAVAILABLE")?;
+    slot.as_ref().ok_or("DEMO_LOCKED")?.history_window(from,to,offset).map_err(safe_error)
+}
+#[tauri::command]
+fn sync_counts_demo(demo:State<'_,Demo>)->Result<shift_store::sync::SyncCounts,String>{
+    let slot=demo.0.lock().map_err(|_|"STATE_UNAVAILABLE")?;
+    slot.as_ref().ok_or("DEMO_LOCKED")?.sync_counts().map_err(safe_error)
+}
 fn main() {
     tauri::Builder::default().manage(Demo::default())
-        .invoke_handler(tauri::generate_handler![unlock_demo,lock_demo,record_demo,prepare_demo])
+        .invoke_handler(tauri::generate_handler![unlock_demo,lock_demo,record_demo,prepare_demo,workspace_demo,profile_history_demo,write_workspace_demo,history_demo,sync_counts_demo])
         .run(tauri::generate_context!()).expect("desktop runtime failed");
 }

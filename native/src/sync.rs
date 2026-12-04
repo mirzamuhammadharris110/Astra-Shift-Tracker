@@ -174,7 +174,7 @@ mod tests{
     }
     #[test]fn v2_migration_preserves_drafts(){
         let d=tempfile::tempdir().unwrap();let p=d.path().join("demo.db");let id;
-        {let mut s=Store::open(&p,KEY).unwrap();id=setup(&mut s);s.conn.execute_batch("DROP TABLE sync_receipts; DROP TABLE sync_requests; PRAGMA user_version=2;").unwrap();}
+        {let mut s=Store::open(&p,KEY).unwrap();id=setup(&mut s);s.conn.execute_batch("DROP TABLE workspace_revisions; DROP TABLE sync_receipts; DROP TABLE sync_requests; PRAGMA user_version=2;").unwrap();}
         let mut s=Store::open(&p,KEY).unwrap();assert_eq!(s.snapshot().unwrap().pending_count,2);assert_eq!(s.freeze_request(&id,&context()).unwrap().claim_id,id);
     }
     #[test]fn frozen_payload_corruption_detected(){
