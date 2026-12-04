@@ -1,7 +1,7 @@
 name: Native demo checks
 on:
   push:
-    branches: ['development/astp-02-native']
+    branches: ['development/astp-02-native', 'development/astp-04-sync']
   pull_request:
     paths: ['native/**', 'desktop/**', '.github/workflows/native.yml']
 permissions:

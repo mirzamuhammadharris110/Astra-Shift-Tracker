@@ -12,7 +12,7 @@ pub enum StoreError { Database(rusqlite::Error), Invalid(&'static str) }
 impl From<rusqlite::Error> for StoreError {
     fn from(e: rusqlite::Error) -> Self { Self::Database(e) }
 }
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Event { pub id: String, pub shift_id: String, pub kind: String, pub at: i64 }
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Active { pub shift_id: String, pub started_at: i64, pub break_started_at: Option<i64>, pub break_ms: i64 }
@@ -71,6 +71,16 @@ pub fn replay(events: &[Event]) -> R<Snapshot> {
     Ok(Snapshot { status, active, completed, last_at, pending_count: events.len(), provisional: true })
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct DraftReport {
+    pub created: usize, pub prepared: usize, pub remaining: usize, pub blocked: usize,
+}
+#[derive(Serialize)]
+struct DraftPayload<'a> { version: u8, shift_id: &'a str, events: &'a [Event] }
+fn draft_payload(events: &[Event]) -> R<String> {
+    let shift_id = events.first().ok_or(StoreError::Invalid("EMPTY_DRAFT"))?.shift_id.as_str();
+    serde_json::to_string(&DraftPayload {version:1,shift_id,events}).map_err(|_|StoreError::Invalid("DRAFT_ENCODING_FAILED"))
+}
 pub struct Store { conn: Connection }
 impl Store {
     pub fn open(path: &Path, passphrase: &str) -> R<Self> {
@@ -100,8 +110,16 @@ impl Store {
                     disposition TEXT NOT NULL DEFAULT 'PENDING' CHECK(disposition='PENDING')
                 ); PRAGMA user_version=1;")?;
             }
-            1 => {},
+            1 | 2 => {},
             _ => return invalid("UNKNOWN_SCHEMA_VERSION"),
+        }
+        if version < 2 {
+            tx.execute_batch("CREATE TABLE sync_drafts (
+                seq INTEGER PRIMARY KEY,
+                shift_id TEXT NOT NULL UNIQUE,
+                payload TEXT NOT NULL CHECK(length(payload)<=32768),
+                status TEXT NOT NULL DEFAULT 'LOCAL_ONLY' CHECK(status='LOCAL_ONLY')
+            ); PRAGMA user_version=2;")?;
         }
         tx.commit()?;
         let store = Self { conn };
@@ -137,6 +155,45 @@ impl Store {
         tx.execute("INSERT INTO outbox (event_id) VALUES (?1)", params![&event.id])?;
         tx.commit()?;
         Ok(snapshot)
+    }
+    /// Explicit synthetic preparation only. Freeze a bounded number of completed shifts.
+    /// Existing drafts are checked against the original ledger and never regenerated or deleted.
+    /// This is not the final authenticated transport envelope or a server receipt.
+    pub fn prepare_drafts(&mut self) -> R<DraftReport> {
+        use std::collections::HashMap;
+        let tx=self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let events=Self::read_events(&tx)?;
+        replay(&events)?;
+        let mut stored:HashMap<String,String> = {
+            let mut stmt=tx.prepare("SELECT shift_id,payload,status FROM sync_drafts ORDER BY seq LIMIT 50001")?;
+            let rows=stmt.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?)))?;
+            let mut map=HashMap::new();
+            for row in rows {
+                let (id,payload,status)=row?;
+                if status!="LOCAL_ONLY" || map.insert(id,payload).is_some() || map.len()>LIMIT { return invalid("DRAFT_LEDGER_INCONSISTENT"); }
+            }
+            map
+        };
+        let mut report=DraftReport{created:0,prepared:stored.len(),remaining:0,blocked:0};
+        let mut start=0;
+        for (i,event) in events.iter().enumerate() {
+            if event.kind=="SHIFT_STARTED" {start=i;}
+            if event.kind!="SHIFT_ENDED" {continue;}
+            let batch=&events[start..=i];
+            let eligible=batch.len()<=32 && event.at>batch[0].at;
+            if let Some(saved)=stored.remove(&event.shift_id) {
+                if !eligible || saved!=draft_payload(batch)? {return invalid("DRAFT_PAYLOAD_CONFLICT");}
+                continue;
+            }
+            if !eligible {report.blocked+=1;continue;}
+            if report.created>=8 {report.remaining+=1;continue;}
+            let payload=draft_payload(batch)?;
+            tx.execute("INSERT INTO sync_drafts(shift_id,payload) VALUES(?1,?2)",params![&event.shift_id,payload])?;
+            report.created+=1;report.prepared+=1;
+        }
+        if !stored.is_empty(){return invalid("DRAFT_LEDGER_INCONSISTENT");}
+        tx.commit()?;
+        Ok(report)
     }
     // Only for the isolated demo; production will require authorized event envelopes.
     pub fn record(&mut self, kind: &str, at: i64) -> R<Snapshot> {
@@ -209,6 +266,34 @@ mod tests {
         let d=tempfile::tempdir().unwrap(); let p=d.path().join("demo.db");
         { let mut s=Store::open(&p,KEY).unwrap(); s.append(event("a","SHIFT_STARTED",1000)).unwrap(); s.conn.execute("DELETE FROM outbox",[]).unwrap(); }
         assert!(matches!(Store::open(&p,KEY),Err(StoreError::Invalid("OUTBOX_INCONSISTENT"))));
+    }
+    #[test] fn drafts_survive_restart_and_retry() {
+        let d=tempfile::tempdir().unwrap();let p=d.path().join("demo.db");
+        {let mut s=Store::open(&p,KEY).unwrap();s.append(event("a","SHIFT_STARTED",1000)).unwrap();s.append(event("b","SHIFT_ENDED",5000)).unwrap();assert_eq!(s.prepare_drafts().unwrap(),DraftReport{created:1,prepared:1,remaining:0,blocked:0});}
+        let mut s=Store::open(&p,KEY).unwrap();assert_eq!(s.prepare_drafts().unwrap(),DraftReport{created:0,prepared:1,remaining:0,blocked:0});assert_eq!(s.snapshot().unwrap().pending_count,2);
+    }
+    #[test] fn open_shift_not_drafted() {
+        let d=tempfile::tempdir().unwrap();let mut s=Store::open(&d.path().join("demo.db"),KEY).unwrap();
+        s.append(event("a","SHIFT_STARTED",1000)).unwrap();assert_eq!(s.prepare_drafts().unwrap().prepared,0);
+        assert_eq!(s.snapshot().unwrap().status,"WORKING");
+    }
+    #[test] fn draft_conflict_detected_and_originals_retained() {
+        let d=tempfile::tempdir().unwrap();let mut s=Store::open(&d.path().join("demo.db"),KEY).unwrap();
+        s.append(event("a","SHIFT_STARTED",1000)).unwrap();s.append(event("b","SHIFT_ENDED",5000)).unwrap();s.prepare_drafts().unwrap();
+        s.conn.execute("UPDATE sync_drafts SET payload='altered'",[]).unwrap();
+        assert!(matches!(s.prepare_drafts(),Err(StoreError::Invalid("DRAFT_PAYLOAD_CONFLICT"))));assert_eq!(s.snapshot().unwrap().pending_count,2);
+    }
+    #[test] fn draft_migration_preserves_v1_data() {
+        let d=tempfile::tempdir().unwrap();let p=d.path().join("demo.db");
+        {let mut s=Store::open(&p,KEY).unwrap();s.append(event("a","SHIFT_STARTED",1000)).unwrap();s.append(event("b","SHIFT_ENDED",5000)).unwrap();s.conn.execute_batch("DROP TABLE sync_drafts; PRAGMA user_version=1;").unwrap();}
+        let mut s=Store::open(&p,KEY).unwrap();assert_eq!(s.snapshot().unwrap().pending_count,2);assert_eq!(s.prepare_drafts().unwrap().created,1);
+    }
+    #[test] fn drafts_bounded_and_zero_duration_retained() {
+        let d=tempfile::tempdir().unwrap();let mut s=Store::open(&d.path().join("demo.db"),KEY).unwrap();
+        for i in 0..11 {let at=1000+i*1000;s.record("SHIFT_STARTED",at).unwrap();s.record("SHIFT_ENDED",at+if i==10 {0}else{500}).unwrap();}
+        let a=s.prepare_drafts().unwrap();assert_eq!(a,DraftReport{created:8,prepared:8,remaining:2,blocked:1});
+        assert_eq!(s.prepare_drafts().unwrap(),DraftReport{created:2,prepared:10,remaining:0,blocked:1});
+        assert_eq!(s.snapshot().unwrap().pending_count,22);
     }
     #[test] fn overnight_elapsed_and_multiple_breaks() {
         let events=[event("a","SHIFT_STARTED",80_000_000),event("b","BREAK_STARTED",82_000_000),event("c","BREAK_ENDED",83_000_000),event("d","BREAK_STARTED",88_000_000),event("e","BREAK_ENDED",89_000_000),event("f","SHIFT_ENDED",100_000_000)];

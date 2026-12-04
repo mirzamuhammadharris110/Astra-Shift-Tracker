@@ -14,7 +14,7 @@ function tick(){
 function render(){
   $("locked").hidden=!!state;$("dashboard").hidden=!state;
   clearInterval(timer);timer=null;
-  $("lock").disabled=busy;
+  $("lock").disabled=busy;$("prepare").disabled=busy;
   if(!state)return;
   $("status").textContent=state.status.replaceAll("_"," ");$("pending").textContent=String(state.pending_count);
   for(const id of Object.keys(controls)) $(id).disabled=busy||!({start:state.status==="OFF_SHIFT",breakStart:state.status==="WORKING",breakEnd:state.status==="ON_BREAK",end:state.status==="WORKING"}[id]);
@@ -32,6 +32,10 @@ async function perform(fn){
   finally{busy=false;$("unlock").querySelector("button").disabled=false;render();}
 }
 $("unlock").addEventListener("submit",e=>{e.preventDefault();const passphrase=$("key").value;$("key").value="";perform(async()=>{state=await invoke("unlock_demo",{passphrase});});});
-$("lock").addEventListener("click",()=>perform(async()=>{await invoke("lock_demo");state=null;}));
+$("lock").addEventListener("click",()=>perform(async()=>{await invoke("lock_demo");state=null;$("draftReport").textContent="Prepare completed demo shifts for a future review workflow. Nothing is uploaded.";}));
+$("prepare").addEventListener("click",()=>perform(async()=>{
+  const r=await invoke("prepare_demo");
+  $("draftReport").textContent=r.prepared+" local drafts retained · "+r.created+" newly prepared · "+r.remaining+" remaining · "+r.blocked+" require manual review. Not uploaded.";
+}));
 for(const [id,kind] of Object.entries(controls))$(id).addEventListener("click",()=>perform(async()=>{state=await invoke("record_demo",{kind});}));
 if(!window.__TAURI__?.core?.invoke){$("error").textContent="Open the native demo, not this file in a browser.";$("unlock").querySelector("button").disabled=true;}

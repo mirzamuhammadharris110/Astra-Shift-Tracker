@@ -1,7 +1,7 @@
 name: Authorization candidate checks
 on:
   push:
-    branches: ['development/astp-03-auth']
+    branches: ['development/astp-03-auth', 'development/astp-04-sync']
   pull_request:
     paths: ['auth/**', '.github/workflows/auth.yml']
 permissions:
