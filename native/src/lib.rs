@@ -3,6 +3,7 @@ use rusqlite::{params, Connection, TransactionBehavior};
 use serde::Serialize;
 use std::{path::Path, time::Duration};
 use uuid::Uuid;
+pub mod sync;
 
 const LIMIT: usize = 50_000;
 const MAX_TIME: i64 = 8_640_000_000_000_000;
@@ -110,7 +111,7 @@ impl Store {
                     disposition TEXT NOT NULL DEFAULT 'PENDING' CHECK(disposition='PENDING')
                 ); PRAGMA user_version=1;")?;
             }
-            1 | 2 => {},
+            1 | 2 | 3 => {},
             _ => return invalid("UNKNOWN_SCHEMA_VERSION"),
         }
         if version < 2 {
@@ -120,6 +121,21 @@ impl Store {
                 payload TEXT NOT NULL CHECK(length(payload)<=32768),
                 status TEXT NOT NULL DEFAULT 'LOCAL_ONLY' CHECK(status='LOCAL_ONLY')
             ); PRAGMA user_version=2;")?;
+        }
+        if version < 3 {
+            tx.execute_batch("CREATE TABLE sync_requests (
+                shift_id TEXT PRIMARY KEY REFERENCES sync_drafts(shift_id) ON DELETE RESTRICT,
+                payload TEXT NOT NULL CHECK(length(payload)<=16384),
+                payload_digest TEXT NOT NULL CHECK(length(payload_digest)=64),
+                scope_digest TEXT NOT NULL CHECK(length(scope_digest)=64)
+            ); CREATE TABLE sync_receipts (
+                shift_id TEXT PRIMARY KEY REFERENCES sync_requests(shift_id) ON DELETE RESTRICT,
+                receipt_id TEXT NOT NULL UNIQUE,
+                received_at INTEGER NOT NULL,
+                key_id TEXT NOT NULL,
+                payload TEXT NOT NULL CHECK(length(payload)<=8192),
+                signature TEXT NOT NULL CHECK(length(signature)=128)
+            ); PRAGMA user_version=3;")?;
         }
         tx.commit()?;
         let store = Self { conn };
@@ -285,7 +301,7 @@ mod tests {
     }
     #[test] fn draft_migration_preserves_v1_data() {
         let d=tempfile::tempdir().unwrap();let p=d.path().join("demo.db");
-        {let mut s=Store::open(&p,KEY).unwrap();s.append(event("a","SHIFT_STARTED",1000)).unwrap();s.append(event("b","SHIFT_ENDED",5000)).unwrap();s.conn.execute_batch("DROP TABLE sync_drafts; PRAGMA user_version=1;").unwrap();}
+        {let mut s=Store::open(&p,KEY).unwrap();s.append(event("a","SHIFT_STARTED",1000)).unwrap();s.append(event("b","SHIFT_ENDED",5000)).unwrap();s.conn.execute_batch("DROP TABLE sync_receipts; DROP TABLE sync_requests; DROP TABLE sync_drafts; PRAGMA user_version=1;").unwrap();}
         let mut s=Store::open(&p,KEY).unwrap();assert_eq!(s.snapshot().unwrap().pending_count,2);assert_eq!(s.prepare_drafts().unwrap().created,1);
     }
     #[test] fn drafts_bounded_and_zero_duration_retained() {
