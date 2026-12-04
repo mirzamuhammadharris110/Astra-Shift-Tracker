@@ -6,6 +6,8 @@ use sha2::{Digest, Sha256};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
 
+pub mod receipt;
+
 #[cfg(all(feature = "os-vault", any(target_os = "windows", target_os = "linux")))]
 pub mod vault;
 #[cfg(all(feature = "os-vault", not(any(target_os = "windows", target_os = "linux"))))]
